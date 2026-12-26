@@ -15,7 +15,9 @@ const db = (mode, use) =>
     };
   });
 let key, list;
-const getKey = async () => (key ||= await db('readonly', (s) => s.get('key')));
+// kept as bytes, because Safari can't store a CryptoKey here (bugs.webkit.org/show_bug.cgi?id=183167)
+const load = (raw) => (raw instanceof ArrayBuffer ? crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']) : raw);
+const getKey = async () => (key ||= await load(await db('readonly', (s) => s.get('key'))));
 async function forget() {
   key = list = undefined;
   await db('readwrite', (s) => s.delete('key'));
@@ -93,11 +95,12 @@ self.addEventListener('message', (e) => {
       if (e.data.forget) return forget().then(() => reply('ok'));
       if (e.data.have) return reply((await getKey()) ? 'ok' : 'no');
       if (e.data.key) {
+        const k = await load(e.data.key);
+        await getList(k, true);
         await db('readwrite', (s) => s.put(e.data.key, 'key'));
-        key = e.data.key;
-        await getList(key, true);
+        key = k;
         reply('ok');
       }
-    })().catch(() => reply('no')),
+    })().catch((err) => reply(`${err.name}: ${err.message}`)),
   );
 });
